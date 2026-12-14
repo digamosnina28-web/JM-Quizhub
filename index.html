@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>JM-Quizhub</title>
+<link rel="manifest" href="manifest.json">
 <style>
 :root{color-scheme:light;--bg:#eef3ef;--card:#fff;--ink:#17261f;--main:#1f6b4a;--on:#fff;--mark:#f2c14e;--line:#b9c9be}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#12201a;--card:#1b2e25;--ink:#e9f2ec;--main:#8fd3ae;--on:#10201a;--line:#3d5a4b}}
@@ -32,6 +33,8 @@ let tick;
 function teacher(){
   const title=el('input',{type:'text',placeholder:'Quiz title'});
   const mins=el('input',{type:'number',min:1,max:180,value:10});
+  const sheet=el('input',{type:'text',placeholder:'https://script.google.com/macros/s/.../exec'});
+  try{sheet.value=localStorage.getItem('sheet')||''}catch(e){}
   const list=el('div'), msg=el('p',{className:'msg'}), out=el('textarea',{rows:4,readOnly:true,hidden:true});
   let n=0;
   function addQ(){
@@ -52,12 +55,15 @@ function teacher(){
     if(!title.value.trim()||!qs.length||qs.some(x=>!x.q||x.c.some(v=>!v))){msg.textContent='Fill in the title, every question and all 4 choices.';return null}
     const m=Number(mins.value);
     if(!Number.isInteger(m)||m<1||m>180){msg.textContent='Set the timer from 1 to 180 minutes.';return null}
-    return {t:title.value.trim(),m,qs};
+    const u=sheet.value.trim();
+    if(u&&!/^https:\/\/script\.google\.com\/.+\/exec$/.test(u)){msg.textContent='The score sheet link must start with https://script.google.com and end with /exec.';return null}
+    try{localStorage.setItem('sheet',u)}catch(e){}
+    return {t:title.value.trim(),m,s:u,qs};
   }
   app.replaceChildren(
     el('h1',{textContent:'Make a quiz'}),
     el('p',{textContent:'Type your questions and mark the circle beside each correct answer.'}),
-    title,el('p',{textContent:'Time limit in minutes'}),mins,list,
+    title,el('p',{textContent:'Time limit in minutes'}),mins,el('p',{textContent:'Score sheet link (to save student scores)'}),sheet,list,
     el('button',{textContent:'Add question',onclick:addQ}),
     el('button',{textContent:'Try the quiz',onclick:()=>{const d=build();if(d)student(d,true)}}),
     el('button',{textContent:'Get student link',onclick:()=>{
@@ -125,9 +131,23 @@ function student(d,preview){
     if(!timeUp&&picks.includes(null)){msg.textContent='Answer every question first.';return}
     const score=picks.filter((p,i)=>p&&+p.value===d.qs[i].a).length;
     clearInterval(tick);
-    msg.textContent=(timeUp?'Time is up. ':'')+name.value.trim()+', you scored '+score+' out of '+d.qs.length+'. Screenshot this for your teacher.';
+    msg.textContent=(timeUp?'Time is up. ':'')+name.value.trim()+', you scored '+score+' out of '+d.qs.length+(d.s&&!preview?'.':'. Screenshot this for your teacher.');
     app.querySelectorAll('[type=radio]').forEach(r=>r.disabled=true);
     submit.hidden=true;
+    if(d.s&&!preview)send({quiz:d.t,name:name.value.trim(),score,total:d.qs.length});
+  }
+  async function send(row){
+    const status=el('p',{className:'msg',textContent:'Sending your score...'});
+    app.append(status);
+    try{
+      const res=await fetch(d.s,{method:'POST',body:JSON.stringify(row)});
+      if(!(await res.json()).ok)throw 0;
+      status.textContent='Your score was sent to your teacher.';
+    }catch(e){
+      status.textContent='Could not confirm your score was sent. Screenshot your result, or try again.';
+      const again=el('button',{textContent:'Try sending again',onclick:()=>{status.remove();again.remove();send(row)}});
+      app.append(again);
+    }
   }
   const submit=el('button',{textContent:'Submit answers',onclick:()=>finish(false)});
   const back=preview?[el('button',{textContent:'Back to editing',onclick:()=>{clearInterval(tick);teacher.back()}})]:[];
