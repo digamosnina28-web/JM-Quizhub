@@ -21,6 +21,7 @@ button{width:100%;padding:13px;margin:6px 0;font:inherit;font-weight:600;backgro
 </head>
 <body>
 <main id="app"></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 const app=document.getElementById('app');
 function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
@@ -67,6 +68,48 @@ function teacher(){
     }}),
     msg,out);
   addQ();
+  const paste=el('textarea',{rows:7,placeholder:'What is the chemical formula of water?\nCO2\nO2\n*H2O\nNaCl'});
+  function load(text){
+    const lines=text.split('\n').map(x=>x.trim()).filter(Boolean), blocks=[];
+    for(let i=0;i<lines.length;i+=5)blocks.push(lines.slice(i,i+5));
+    if(!blocks.length){msg.textContent='No questions found.';return}
+    const bad=blocks.findIndex(b=>b.length!==5||b.slice(1).filter(x=>x.startsWith('*')).length!==1);
+    if(bad>=0){msg.textContent='Check question '+(bad+1)+': it needs 1 question, 4 choices and one * on the correct answer.';return}
+    [...list.children].forEach(b=>{if([...b.querySelectorAll('input[type=text]')].every(x=>!x.value))b.remove()});
+    for(const b of blocks){
+      addQ();
+      const box=list.lastChild;
+      box.querySelector('.text').value=b[0].replace(/^\d+[.)]\s*/,'');
+      box.querySelectorAll('.choice').forEach((x,i)=>x.value=b[i+1].replace(/^\*\s*/,''));
+      box.querySelectorAll('[type=radio]')[b.slice(1).findIndex(x=>x.startsWith('*'))].checked=true;
+    }
+    msg.textContent=blocks.length+' question(s) added.';
+  }
+  const file=el('input',{type:'file',accept:'.txt,.docx,.pptx'});
+  async function readFile(f){
+    if(!/\.(docx|pptx)$/i.test(f.name))return f.text();
+    const zip=await JSZip.loadAsync(f);
+    const num=n=>+n.match(/(\d+)\.xml$/)[1];
+    const parts=/docx$/i.test(f.name)?['word/document.xml']:Object.keys(zip.files).filter(n=>/^ppt\/slides\/slide\d+\.xml$/.test(n)).sort((a,b)=>num(a)-num(b));
+    const out=[];
+    for(const part of parts){
+      const xml=new DOMParser().parseFromString(await zip.file(part).async('string'),'application/xml');
+      for(const p of xml.getElementsByTagNameNS('*','p'))
+        out.push([...p.getElementsByTagNameNS('*','*')].map(x=>x.localName==='t'?x.textContent:x.localName==='br'?'\n':'').join(''));
+    }
+    return out.join('\n');
+  }
+  file.onchange=async()=>{
+    if(!file.files[0])return;
+    try{load(await readFile(file.files[0]))}
+    catch(e){msg.textContent='Could not read that file. Use .docx, .pptx or .txt.'}
+    file.value='';
+  };
+  list.before(el('div',{className:'q'},
+    el('strong',{textContent:'Upload questions'}),
+    el('p',{textContent:'Choose a Word (.docx), PowerPoint (.pptx) or .txt file, or paste below. Each question needs 1 question line and 4 choice lines, with * before the correct one.'}),
+    file,paste,
+    el('button',{textContent:'Add pasted questions',onclick:()=>load(paste.value)})));
   const draft=[...app.childNodes];
   teacher.back=()=>app.replaceChildren(...draft);
 }
