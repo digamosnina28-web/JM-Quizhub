@@ -30,6 +30,7 @@ const encode=o=>btoa(String.fromCharCode(...new TextEncoder().encode(JSON.string
 const decode=s=>JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s),c=>c.charCodeAt(0))));
 
 let tick;
+async function post(url,data){return (await fetch(url,{method:'POST',body:JSON.stringify(data)})).json()}
 function teacher(){
   const title=el('input',{type:'text',placeholder:'Quiz title'});
   const mins=el('input',{type:'number',min:1,max:180,value:10});
@@ -66,11 +67,20 @@ function teacher(){
     title,el('p',{textContent:'Time limit in minutes'}),mins,el('p',{textContent:'Score sheet link (to save student scores)'}),sheet,list,
     el('button',{textContent:'Add question',onclick:addQ}),
     el('button',{textContent:'Try the quiz',onclick:()=>{const d=build();if(d)student(d,true)}}),
-    el('button',{textContent:'Get student link',onclick:()=>{
+    el('button',{textContent:'Get student link',onclick:async e=>{
       const d=build();if(!d)return;
-      out.value=location.href.split('#')[0]+'#'+encode(d);
-      out.hidden=false;out.select();
-      msg.textContent=location.protocol.startsWith('http')?'Copy this link and send it to your students.':'Put this app online first, or the link will not work on other phones.';
+      out.hidden=true;
+      if(!d.s){msg.textContent='Add your score sheet link first. It keeps the answers private.';return}
+      if(!location.protocol.startsWith('http')){msg.textContent='Put this app online first.';return}
+      const button=e.target;button.disabled=true;msg.textContent='Saving the answer key...';
+      try{
+        const res=await post(d.s,{action:'create',title:d.t,answers:d.qs.map(x=>x.a)});
+        if(!res.id)throw 0;
+        out.value=location.href.split('#')[0]+'#'+encode({t:d.t,m:d.m,s:d.s,id:res.id,qs:d.qs.map(x=>({q:x.q,c:x.c}))});
+        out.hidden=false;out.select();
+        msg.textContent='Copy this link and send it to your students.';
+      }catch(err){msg.textContent='Could not save the answer key. Check the score sheet link and deploy the new version of the script.'}
+      button.disabled=false;
     }}),
     msg,out);
   addQ();
@@ -122,6 +132,7 @@ function teacher(){
 
 function student(d,preview){
   clearInterval(tick);
+  if(!preview&&!d.id){app.replaceChildren(el('p',{textContent:'This is an old quiz link. Ask your teacher for a new one.'}));return}
   const name=el('input',{type:'text',placeholder:'Your name'}), msg=el('p',{className:'msg'});
   const boxes=d.qs.map((x,i)=>el('div',{className:'q'},el('strong',{textContent:(i+1)+'. '+x.q}),
     ...x.c.map((c,j)=>el('label',{},el('input',{type:'radio',name:'s'+i,value:j}),c))));
@@ -129,22 +140,24 @@ function student(d,preview){
   function finish(timeUp){
     const picks=boxes.map(b=>b.querySelector(':checked'));
     if(!timeUp&&picks.includes(null)){msg.textContent='Answer every question first.';return}
-    const score=picks.filter((p,i)=>p&&+p.value===d.qs[i].a).length;
     clearInterval(tick);
-    msg.textContent=(timeUp?'Time is up. ':'')+name.value.trim()+', you scored '+score+' out of '+d.qs.length+(d.s&&!preview?'.':'. Screenshot this for your teacher.');
     app.querySelectorAll('[type=radio]').forEach(r=>r.disabled=true);
     submit.hidden=true;
-    if(d.s&&!preview)send({quiz:d.t,name:name.value.trim(),score,total:d.qs.length});
+    const who=name.value.trim(), answers=picks.map(p=>p?+p.value:-1), late=timeUp?'Time is up. ':'';
+    if(preview){
+      msg.textContent=late+who+', you scored '+answers.filter((v,i)=>v===d.qs[i].a).length+' out of '+d.qs.length+'.';
+    }else{msg.textContent=late;send({action:'submit',id:d.id,name:who,answers})}
   }
   async function send(row){
-    const status=el('p',{className:'msg',textContent:'Sending your score...'});
+    const status=el('p',{className:'msg',textContent:'Checking your answers...'});
     app.append(status);
     try{
-      const res=await fetch(d.s,{method:'POST',body:JSON.stringify(row)});
-      if(!(await res.json()).ok)throw 0;
-      status.textContent='Your score was sent to your teacher.';
+      const res=await post(d.s,row);
+      if(res.already)status.textContent='A score for this name is already saved. Ask your teacher.';
+      else if(res.ok)status.textContent=row.name+', you scored '+res.score+' out of '+res.total+'. Your teacher has your score.';
+      else throw 0;
     }catch(e){
-      status.textContent='Could not confirm your score was sent. Screenshot your result, or try again.';
+      status.textContent='Could not send your answers. Keep this page open and try again.';
       const again=el('button',{textContent:'Try sending again',onclick:()=>{status.remove();again.remove();send(row)}});
       app.append(again);
     }
